@@ -754,6 +754,7 @@ static UIImage *ZRKSettingsIcon(NSString *symbolName, UIColor *bgColor) {
 + (instancetype)shared;
 - (void)open;
 - (void)openTheme;
+- (void)pan:(UIPanGestureRecognizer *)gesture;
 @end
 
 static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
@@ -761,6 +762,12 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
     if ([language isEqualToString:@"vi"]) return vi;
     if ([language isEqualToString:@"en"]) return en;
     return zh;
+}
+
+static BOOL ZAROutsideEntryEnabled(void) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if (![d objectForKey:@"ZolaEntryOutsideEnabled"]) return YES;
+    return [d boolForKey:@"ZolaEntryOutsideEnabled"];
 }
 
 @implementation ZARSettingsViewController {
@@ -815,7 +822,7 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
  numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2; // 消息防撤回
     if (section == 1) return 7; // 增强功能
-    if (section == 2) return 2; // 外观与语言
+    if (section == 2) return 3; // 外观与语言
     return 3;                   // 关于（GitHub、Telegram 频道、Telegram 群组）
 }
 
@@ -945,6 +952,14 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
             cell.detailTextLabel.text = ZARSettingText(@"中文", @"Tiếng Việt", @"English");
             cell.imageView.image = ZRKSettingsIcon(@"globe", [UIColor systemTealColor]);
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.textLabel.text = ZARSettingText(@"主界面显示 ZolaRK 按钮", @"Hiện nút ZolaRK ở màn hình chính", @"Show ZolaRK Button on Main Screens");
+            cell.imageView.image = ZRKSettingsIcon(@"circle.grid.2x2.fill", [UIColor systemIndigoColor]);
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            UISwitch *sw = [UISwitch new];
+            sw.on = ZAROutsideEntryEnabled();
+            [sw addTarget:self action:@selector(outsideEntrySwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
         }
     } else {
         if (indexPath.row == 0) {
@@ -992,6 +1007,12 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setBool:sender.isOn forKey:@"ZolaAntiRecallShowMyRecall"];
     [defaults synchronize];
+}
+
+- (void)outsideEntrySwitchChanged:(UISwitch *)sender {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setBool:sender.isOn forKey:@"ZolaEntryOutsideEnabled"];
+    [d synchronize];
 }
 
 - (void)screenGuardSwitchChanged:(UISwitch *)sender {
@@ -1144,6 +1165,27 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
     [root presentViewController:nav animated:YES completion:nil];
 }
 
+- (void)pan:(UIPanGestureRecognizer *)g {
+    UIView *btn = g.view;
+    UIView *host = btn.superview;
+    if (!host) return;
+    CGPoint t = [g translationInView:host];
+    CGFloat hw = btn.bounds.size.width / 2.0, hh = btn.bounds.size.height / 2.0;
+    UIEdgeInsets in = host.safeAreaInsets;
+    CGFloat x = MIN(MAX(btn.center.x + t.x, hw + 4), host.bounds.size.width - hw - 4);
+    CGFloat y = MIN(MAX(btn.center.y + t.y, in.top + hh), host.bounds.size.height - in.bottom - hh);
+    btn.center = CGPointMake(x, y);
+    [g setTranslation:CGPointZero inView:host];
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        // Snap to the nearest side and remember the position.
+        CGFloat sx = (x < host.bounds.size.width / 2.0) ? hw + 6 : host.bounds.size.width - hw - 6;
+        [UIView animateWithDuration:0.2 animations:^{ btn.center = CGPointMake(sx, y); }];
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        [d setDouble:sx / host.bounds.size.width forKey:@"ZolaEntryButtonX"];
+        [d setDouble:y / host.bounds.size.height forKey:@"ZolaEntryButtonY"];
+    }
+}
+
 - (void)openTheme {
     UIWindow *window = nil;
     for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -1204,8 +1246,77 @@ static BOOL ZARLooksLikeSettings(UIViewController *vc) {
     return NO;
 }
 
+static NSInteger const ZAROverlayTag = 0x5A4F5659;
+
+static BOOL ZARIsOurViewController(UIViewController *vc) {
+    NSString *n = NSStringFromClass(vc.class);
+    for (NSString *p in @[@"ZAR", @"ZAIR", @"ZTH", @"ZV", @"ZME", @"ZFG", @"ZCR", @"ZSG", @"ZRK", @"ZolaVoice"]) {
+        if ([n hasPrefix:p]) return YES;
+    }
+    return NO;
+}
+
+// A "main screen" is the root of a non-modal navigation stack (the main tabs / home).
+static BOOL ZARIsMainRoot(UIViewController *vc) {
+    if (!vc || ZARIsOurViewController(vc) || !vc.isViewLoaded || !vc.view.window) return NO;
+    UINavigationController *nav = vc.navigationController;
+    if (!nav || nav.viewControllers.firstObject != vc) return NO;
+    if (nav.presentingViewController != nil) return NO;
+    if ([vc isKindOfClass:[UINavigationController class]] || [vc isKindOfClass:[UITabBarController class]] ||
+        [vc isKindOfClass:[UIAlertController class]]) return NO;
+    return YES;
+}
+
+static void ZARConfigureMainEntry(UIViewController *vc) {
+    if (!ZAROutsideEntryEnabled() || !ZARIsMainRoot(vc)) return;
+    UINavigationController *nav = vc.navigationController;
+
+    if (!nav.isNavigationBarHidden && !nav.navigationBar.hidden) {
+        // Visible nav bar: add a gear button to the right side.
+        NSMutableArray<UIBarButtonItem *> *items = [NSMutableArray arrayWithArray:vc.navigationItem.rightBarButtonItems ?: @[]];
+        for (UIBarButtonItem *it in items) if (it.tag == ZARSettingsEntryTag) return;
+        UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape.fill"]
+                                                                 style:UIBarButtonItemStylePlain
+                                                                target:[ZARSettingsEntryTarget shared]
+                                                                action:@selector(open)];
+        item.tag = ZARSettingsEntryTag;
+        [items addObject:item];
+        vc.navigationItem.rightBarButtonItems = items;
+        return;
+    }
+
+    // Custom header (nav bar hidden): floating draggable button.
+    UIView *host = vc.view;
+    UIButton *btn = (UIButton *)[host viewWithTag:ZAROverlayTag];
+    if (!btn) {
+        btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.tag = ZAROverlayTag;
+        btn.bounds = CGRectMake(0, 0, 38, 38);
+        btn.layer.cornerRadius = 19;
+        btn.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+        [btn setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:cfg] forState:UIControlStateNormal];
+        btn.tintColor = [UIColor whiteColor];
+        btn.layer.shadowColor = [UIColor blackColor].CGColor;
+        btn.layer.shadowOpacity = 0.3; btn.layer.shadowRadius = 4; btn.layer.shadowOffset = CGSizeMake(0, 2);
+        [btn addTarget:[ZARSettingsEntryTarget shared] action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[ZARSettingsEntryTarget shared]
+                                                                              action:@selector(pan:)];
+        [btn addGestureRecognizer:pan];
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        CGFloat rx = [d objectForKey:@"ZolaEntryButtonX"] ? [d doubleForKey:@"ZolaEntryButtonX"] : 0.92;
+        CGFloat ry = [d objectForKey:@"ZolaEntryButtonY"] ? [d doubleForKey:@"ZolaEntryButtonY"] : 0.35;
+        btn.center = CGPointMake(host.bounds.size.width * rx, host.bounds.size.height * ry);
+        [host addSubview:btn];
+    }
+    [host bringSubviewToFront:btn];
+}
+
 static void ZARConfigureSettingsEntry(UIViewController *vc) {
-    if (!ZARLooksLikeSettings(vc)) return;
+    if (!ZARLooksLikeSettings(vc)) {
+        ZARConfigureMainEntry(vc);
+        return;
+    }
 
     NSMutableArray<UIBarButtonItem *> *items =
         [NSMutableArray arrayWithArray:

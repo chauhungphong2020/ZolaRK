@@ -517,6 +517,13 @@ void ZCRInstall(void) {
     cell.detailTextLabel.text = [NSByteCountFormatter stringFromByteCount:[v[NSURLFileSizeKey] longLongValue]
                                                                countStyle:NSByteCountFormatterCountStyleFile];
     cell.imageView.image = [UIImage systemImageNamed:[_playing isEqual:u] ? @"stop.circle.fill" : @"play.circle.fill"];
+
+    UIButton *shareBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [shareBtn setImage:[UIImage systemImageNamed:@"square.and.arrow.up"] forState:UIControlStateNormal];
+    shareBtn.frame = CGRectMake(0, 0, 44, 44);
+    shareBtn.tag = ip.row;
+    [shareBtn addTarget:self action:@selector(shareTapped:) forControlEvents:UIControlEventTouchUpInside];
+    cell.accessoryView = shareBtn;
     return cell;
 }
 
@@ -552,6 +559,39 @@ void ZCRInstall(void) {
     }];
     share.backgroundColor = [UIColor systemBlueColor];
     return [UISwipeActionsConfiguration configurationWithActions:@[del, share]];
+}
+
+- (void)shareTapped:(UIButton *)sender {
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= _files.count) return;
+    NSURL *u = _files[sender.tag];
+    UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
+    vc.popoverPresentationController.sourceView = sender;
+    vc.popoverPresentationController.sourceRect = sender.bounds;
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tv contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)ip point:(CGPoint)point {
+    if (ip.section != 1 || _files.count == 0) return nil;
+    NSURL *u = _files[ip.row];
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray *s) {
+        UIAction *share = [UIAction actionWithTitle:ZCRText(@"分享", @"Chia sẻ", @"Share")
+                                              image:[UIImage systemImageNamed:@"square.and.arrow.up"]
+                                         identifier:nil handler:^(UIAction *a) {
+            UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
+            UITableViewCell *c = [tv cellForRowAtIndexPath:ip];
+            vc.popoverPresentationController.sourceView = c ?: self.view;
+            [self presentViewController:vc animated:YES completion:nil];
+        }];
+        UIAction *del = [UIAction actionWithTitle:ZCRText(@"删除", @"Xóa", @"Delete")
+                                            image:[UIImage systemImageNamed:@"trash"]
+                                       identifier:nil handler:^(UIAction *a) {
+            if ([self->_playing isEqual:u]) { [self->_player stop]; self->_player = nil; self->_playing = nil; }
+            [[NSFileManager defaultManager] removeItemAtURL:u error:nil];
+            [self reload];
+        }];
+        del.attributes = UIMenuElementAttributesDestructive;
+        return [UIMenu menuWithChildren:@[share, del]];
+    }];
 }
 
 - (void)enabledChanged:(UISwitch *)s { ZCRSetEnabled(s.isOn); }

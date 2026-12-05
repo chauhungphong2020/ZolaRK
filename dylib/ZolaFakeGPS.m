@@ -13,6 +13,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <CoreLocation/CoreLocation.h>
+#import <MapKit/MapKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "ZolaFakeGPS.h"
@@ -218,6 +219,147 @@ void ZFGInstall(void) {
     NSLog(@"[ZolaRK][FakeGPS] installed (enabled=%d)", ZFGIsEnabled());
 }
 
+#pragma mark - Map picker
+
+@interface ZFGMapPickerViewController : UIViewController <MKMapViewDelegate, UISearchBarDelegate>
+@end
+
+@implementation ZFGMapPickerViewController {
+    MKMapView *_map;
+    UIImageView *_pin;
+    UILabel *_coordLabel;
+    UISearchBar *_search;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = ZFGText(@"在地图上选择", @"Chọn trên bản đồ", @"Pick on Map");
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+
+    double lat = 21.0285, lon = 105.8542;   // Hà Nội by default
+    ZFGGetCoordinate(&lat, &lon);
+
+    _map = [[MKMapView alloc] initWithFrame:self.view.bounds];
+    _map.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _map.delegate = self;
+    _map.showsCompass = YES;
+    _map.pointOfInterestFilter = nil;
+    [_map setRegion:MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(lat, lon), 1500, 1500) animated:NO];
+    [self.view addSubview:_map];
+
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:34 weight:UIImageSymbolWeightBold];
+    _pin = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"mappin" withConfiguration:cfg]];
+    _pin.tintColor = [UIColor systemRedColor];
+    _pin.userInteractionEnabled = NO;
+    [_pin sizeToFit];
+    [self.view addSubview:_pin];
+
+    _search = [UISearchBar new];
+    _search.delegate = self;
+    _search.searchBarStyle = UISearchBarStyleMinimal;
+    _search.placeholder = ZFGText(@"搜索地点或地址", @"Tìm địa điểm hoặc địa chỉ", @"Search place or address");
+    _search.returnKeyType = UIReturnKeySearch;
+    self.navigationItem.titleView = _search;
+
+    // Bottom panel
+    UIVisualEffectView *panel = [[UIVisualEffectView alloc] initWithEffect:
+                                 [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    panel.translatesAutoresizingMaskIntoConstraints = NO;
+    panel.layer.cornerRadius = 16;
+    panel.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    panel.clipsToBounds = YES;
+    [self.view addSubview:panel];
+
+    _coordLabel = [UILabel new];
+    _coordLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _coordLabel.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
+    _coordLabel.textAlignment = NSTextAlignmentCenter;
+    [panel.contentView addSubview:_coordLabel];
+
+    UIButtonConfiguration *bc = [UIButtonConfiguration filledButtonConfiguration];
+    bc.title = ZFGText(@"使用此位置", @"Dùng vị trí này", @"Use this location");
+    bc.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+    UIButton *confirm = [UIButton buttonWithConfiguration:bc primaryAction:nil];
+    confirm.translatesAutoresizingMaskIntoConstraints = NO;
+    [confirm addTarget:self action:@selector(confirmTapped) forControlEvents:UIControlEventTouchUpInside];
+    [panel.contentView addSubview:confirm];
+
+    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [panel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [panel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [panel.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [_coordLabel.topAnchor constraintEqualToAnchor:panel.contentView.topAnchor constant:14],
+        [_coordLabel.leadingAnchor constraintEqualToAnchor:panel.contentView.leadingAnchor constant:16],
+        [_coordLabel.trailingAnchor constraintEqualToAnchor:panel.contentView.trailingAnchor constant:-16],
+        [confirm.topAnchor constraintEqualToAnchor:_coordLabel.bottomAnchor constant:12],
+        [confirm.leadingAnchor constraintEqualToAnchor:panel.contentView.leadingAnchor constant:16],
+        [confirm.trailingAnchor constraintEqualToAnchor:panel.contentView.trailingAnchor constant:-16],
+        [confirm.heightAnchor constraintEqualToConstant:50],
+        [confirm.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-12],
+    ]];
+    [self updateLabel];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // Pin tip sits on the exact map centre.
+    _pin.center = CGPointMake(CGRectGetMidX(_map.frame), CGRectGetMidY(_map.frame) - _pin.bounds.size.height / 2.0);
+}
+
+- (void)updateLabel {
+    CLLocationCoordinate2D c = _map.centerCoordinate;
+    _coordLabel.text = [NSString stringWithFormat:@"%.6f, %.6f", c.latitude, c.longitude];
+}
+
+- (void)mapViewDidChangeVisibleRegion:(MKMapView *)mapView { [self updateLabel]; }
+- (void)mapView:(MKMapView *)mapView regionDidChangeAnimated:(BOOL)animated { [self updateLabel]; }
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+    NSString *q = [searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!q.length) return;
+
+    // Allow pasting "lat, lon" straight into the search box.
+    NSArray *parts = [q componentsSeparatedByString:@","];
+    if (parts.count == 2) {
+        double la = [parts[0] doubleValue], lo = [parts[1] doubleValue];
+        if (ZFGValidCoordinate(la, lo)) {
+            [_map setRegion:MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(la, lo), 800, 800) animated:YES];
+            return;
+        }
+    }
+
+    MKLocalSearchRequest *req = [MKLocalSearchRequest new];
+    req.naturalLanguageQuery = q;
+    req.region = _map.region;
+    MKLocalSearch *s = [[MKLocalSearch alloc] initWithRequest:req];
+    __weak typeof(self) weakSelf = self;
+    [s startWithCompletionHandler:^(MKLocalSearchResponse *resp, NSError *err) {
+        ZFGMapPickerViewController *me = weakSelf;
+        if (!me) return;
+        MKMapItem *item = resp.mapItems.firstObject;
+        if (item) {
+            [me->_map setRegion:MKCoordinateRegionMakeWithDistance(item.placemark.coordinate, 1500, 1500) animated:YES];
+        } else {
+            UIAlertController *a = [UIAlertController alertControllerWithTitle:
+                ZFGText(@"未找到地点", @"Không tìm thấy địa điểm", @"No results")
+                message:nil preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [me presentViewController:a animated:YES completion:nil];
+        }
+    }];
+}
+
+- (void)confirmTapped {
+    CLLocationCoordinate2D c = _map.centerCoordinate;
+    if (!ZFGValidCoordinate(c.latitude, c.longitude)) return;
+    ZFGSetCoordinate(c.latitude, c.longitude);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+@end
+
 #pragma mark - Settings UI
 
 typedef struct { const char *zh; const char *vi; const char *en; double lat; double lon; } ZFGPreset;
@@ -266,6 +408,11 @@ static NSString *ZFGPresetName(const ZFGPreset *p) {
     [self.tableView addGestureRecognizer:tap];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.tableView reloadData];   // pick up coordinates chosen on the map
+}
+
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self commitFields];
@@ -304,7 +451,7 @@ static NSString *ZFGPresetName(const ZFGPreset *p) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;                 // switch, jitter
-    if (section == 1) return 3;                 // lat, lon, paste
+    if (section == 1) return 4;                 // map, lat, lon, paste
     return (NSInteger)ZFGPresetCount;           // presets
 }
 
@@ -345,12 +492,17 @@ static NSString *ZFGPresetName(const ZFGPreset *p) {
         }
         cell.accessoryView = sw;
     } else if (indexPath.section == 1) {
-        if (indexPath.row == 2) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = ZFGText(@"在地图上选择", @"Chọn trên bản đồ", @"Pick on Map");
+            cell.imageView.image = [UIImage systemImageNamed:@"map.fill"];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        } else if (indexPath.row == 3) {
             cell.textLabel.text = ZFGText(@"从剪贴板粘贴", @"Dán từ clipboard", @"Paste from clipboard");
             cell.textLabel.textColor = self.view.tintColor;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         } else {
-            BOOL isLat = (indexPath.row == 0);
+            BOOL isLat = (indexPath.row == 1);
             cell.textLabel.text = isLat ? ZFGText(@"纬度", @"Vĩ độ (lat)", @"Latitude")
                                         : ZFGText(@"经度", @"Kinh độ (lon)", @"Longitude");
             UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 170, 32)];
@@ -377,7 +529,10 @@ static NSString *ZFGPresetName(const ZFGPreset *p) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [self.view endEditing:YES];
 
-    if (indexPath.section == 1 && indexPath.row == 2) {
+    if (indexPath.section == 1 && indexPath.row == 0) {
+        [self commitFields];
+        [self.navigationController pushViewController:[ZFGMapPickerViewController new] animated:YES];
+    } else if (indexPath.section == 1 && indexPath.row == 3) {
         NSString *clip = [UIPasteboard generalPasteboard].string;
         NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@", ;\n\t"];
         NSMutableArray<NSString *> *parts = [NSMutableArray array];
