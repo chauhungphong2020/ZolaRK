@@ -1269,23 +1269,7 @@ static BOOL ZARIsMainRoot(UIViewController *vc) {
 
 static void ZARConfigureMainEntry(UIViewController *vc) {
     if (!ZAROutsideEntryEnabled() || !ZARIsMainRoot(vc)) return;
-    UINavigationController *nav = vc.navigationController;
-
-    if (!nav.isNavigationBarHidden && !nav.navigationBar.hidden) {
-        // Visible nav bar: add a gear button to the right side.
-        NSMutableArray<UIBarButtonItem *> *items = [NSMutableArray arrayWithArray:vc.navigationItem.rightBarButtonItems ?: @[]];
-        for (UIBarButtonItem *it in items) if (it.tag == ZARSettingsEntryTag) return;
-        UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape.fill"]
-                                                                 style:UIBarButtonItemStylePlain
-                                                                target:[ZARSettingsEntryTarget shared]
-                                                                action:@selector(open)];
-        item.tag = ZARSettingsEntryTag;
-        [items addObject:item];
-        vc.navigationItem.rightBarButtonItems = items;
-        return;
-    }
-
-    // Custom header (nav bar hidden): floating draggable button.
+    // Floating draggable button (kept off the header so it never covers Zalo's own icons).
     UIView *host = vc.view;
     UIButton *btn = (UIButton *)[host viewWithTag:ZAROverlayTag];
     if (!btn) {
@@ -1305,8 +1289,10 @@ static void ZARConfigureMainEntry(UIViewController *vc) {
         [btn addGestureRecognizer:pan];
         NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
         CGFloat rx = [d objectForKey:@"ZolaEntryButtonX"] ? [d doubleForKey:@"ZolaEntryButtonX"] : 0.92;
-        CGFloat ry = [d objectForKey:@"ZolaEntryButtonY"] ? [d doubleForKey:@"ZolaEntryButtonY"] : 0.35;
-        btn.center = CGPointMake(host.bounds.size.width * rx, host.bounds.size.height * ry);
+        CGFloat cy = [d objectForKey:@"ZolaEntryButtonY"]
+            ? host.bounds.size.height * [d doubleForKey:@"ZolaEntryButtonY"]
+            : host.bounds.size.height - host.safeAreaInsets.bottom - 170.0;   // above the tab bar, right edge
+        btn.center = CGPointMake(host.bounds.size.width * rx, cy);
         [host addSubview:btn];
     }
     [host bringSubviewToFront:btn];

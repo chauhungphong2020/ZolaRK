@@ -45,8 +45,7 @@ void ZFGSetEnabled(BOOL enabled) {
 
 static BOOL ZFGJitterEnabled(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if (![d objectForKey:ZFGJitterKey]) return YES;
-    return [d boolForKey:ZFGJitterKey];
+    return [d boolForKey:ZFGJitterKey];   // default OFF: exact coordinate
 }
 
 static BOOL ZFGValidCoordinate(double lat, double lon) {
@@ -226,7 +225,7 @@ void ZFGInstall(void) {
 
 @implementation ZFGMapPickerViewController {
     MKMapView *_map;
-    UIImageView *_pin;
+    UIView *_pin;
     UILabel *_coordLabel;
     UISearchBar *_search;
 }
@@ -247,11 +246,17 @@ void ZFGInstall(void) {
     [_map setRegion:MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(lat, lon), 1500, 1500) animated:NO];
     [self.view addSubview:_map];
 
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:34 weight:UIImageSymbolWeightBold];
-    _pin = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"mappin" withConfiguration:cfg]];
-    _pin.tintColor = [UIColor systemRedColor];
+    // Crosshair whose centre is exactly the chosen coordinate (a pin icon has padding and drifts).
+    _pin = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 36, 36)];
     _pin.userInteractionEnabled = NO;
-    [_pin sizeToFit];
+    _pin.layer.cornerRadius = 18;
+    _pin.layer.borderWidth = 2.5;
+    _pin.layer.borderColor = [UIColor systemRedColor].CGColor;
+    _pin.backgroundColor = [[UIColor systemRedColor] colorWithAlphaComponent:0.12];
+    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(15, 15, 6, 6)];
+    dot.layer.cornerRadius = 3;
+    dot.backgroundColor = [UIColor systemRedColor];
+    [_pin addSubview:dot];
     [self.view addSubview:_pin];
 
     _search = [UISearchBar new];
@@ -303,12 +308,19 @@ void ZFGInstall(void) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    // Pin tip sits on the exact map centre.
-    _pin.center = CGPointMake(CGRectGetMidX(_map.frame), CGRectGetMidY(_map.frame) - _pin.bounds.size.height / 2.0);
+    _pin.center = [self.view convertPoint:[self mapMidPoint] fromView:_map];
+}
+
+- (CGPoint)mapMidPoint {
+    return CGPointMake(CGRectGetMidX(_map.bounds), CGRectGetMidY(_map.bounds));
+}
+
+- (CLLocationCoordinate2D)selectedCoordinate {
+    return [_map convertPoint:[self mapMidPoint] toCoordinateFromView:_map];
 }
 
 - (void)updateLabel {
-    CLLocationCoordinate2D c = _map.centerCoordinate;
+    CLLocationCoordinate2D c = [self selectedCoordinate];
     _coordLabel.text = [NSString stringWithFormat:@"%.6f, %.6f", c.latitude, c.longitude];
 }
 
@@ -352,7 +364,7 @@ void ZFGInstall(void) {
 }
 
 - (void)confirmTapped {
-    CLLocationCoordinate2D c = _map.centerCoordinate;
+    CLLocationCoordinate2D c = [self selectedCoordinate];
     if (!ZFGValidCoordinate(c.latitude, c.longitude)) return;
     ZFGSetCoordinate(c.latitude, c.longitude);
     [self.navigationController popViewControllerAnimated:YES];
