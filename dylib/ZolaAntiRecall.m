@@ -1267,31 +1267,116 @@ static BOOL ZARIsMainRoot(UIViewController *vc) {
     return YES;
 }
 
-static void ZARConfigureMainEntry(UIViewController *vc) {
-    if (!ZAROutsideEntryEnabled() || !ZARIsMainRoot(vc)) return;
-    // Floating draggable button (kept off the header so it never covers Zalo's own icons).
-    UIView *host = vc.view;
-    UIButton *btn = (UIButton *)[host viewWithTag:ZAROverlayTag];
-    if (!btn) {
-        btn = [UIButton buttonWithType:UIButtonTypeCustom];
-        btn.tag = ZAROverlayTag;
-        btn.bounds = CGRectMake(0, 0, 38, 38);
-        btn.layer.cornerRadius = 19;
+// Finds the tappable icons in the top-right of Zalo's header (QR scan, "+", ...), in window coordinates.
+static void ZARCollectHeaderControls(UIView *v, UIWindow *win, NSMutableArray<UIView *> *out, int depth) {
+    if (depth > 16 || v.hidden || v.alpha < 0.1 || v.tag == ZAROverlayTag) return;
+
+    BOOL tappable = [v isKindOfClass:[UIControl class]];
+    if (!tappable) {
+        for (UIGestureRecognizer *g in v.gestureRecognizers) {
+            if ([g isKindOfClass:[UITapGestureRecognizer class]]) { tappable = YES; break; }
+        }
+    }
+    if (tappable) {
+        CGRect r = [v convertRect:v.bounds toView:win];
+        CGFloat top = win.safeAreaInsets.top;
+        if (r.size.width >= 20 && r.size.width <= 64 && r.size.height >= 20 && r.size.height <= 64 &&
+            CGRectGetMidY(r) >= top - 30 && CGRectGetMidY(r) <= top + 50 &&
+            CGRectGetMidX(r) > win.bounds.size.width * 0.6 &&
+            CGRectGetMaxX(r) <= win.bounds.size.width + 1) {
+            [out addObject:v];
+        }
+    }
+    for (UIView *sub in v.subviews) ZARCollectHeaderControls(sub, win, out, depth + 1);
+}
+
+static UIView *ZARFindOverlay(UIView *v, int depth) {
+    if (depth > 16) return nil;
+    if (v.tag == ZAROverlayTag && [v isKindOfClass:[UIButton class]]) return v;
+    for (UIView *sub in v.subviews) {
+        UIView *f = ZARFindOverlay(sub, depth + 1);
+        if (f) return f;
+    }
+    return nil;
+}
+
+static UIButton *ZARMakeEntryButton(CGFloat size, BOOL floating) {
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+    btn.tag = ZAROverlayTag;
+    btn.bounds = CGRectMake(0, 0, size, size);
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:floating ? 16 : 22
+                                                                                        weight:floating ? UIImageSymbolWeightSemibold : UIImageSymbolWeightRegular];
+    [btn setImage:[UIImage systemImageNamed:@"gearshape" withConfiguration:cfg] forState:UIControlStateNormal];
+    btn.accessibilityLabel = @"ZolaRK";
+    [btn addTarget:[ZARSettingsEntryTarget shared] action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
+    if (floating) {
+        btn.layer.cornerRadius = size / 2.0;
         btn.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
-        [btn setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:cfg] forState:UIControlStateNormal];
         btn.tintColor = [UIColor whiteColor];
         btn.layer.shadowColor = [UIColor blackColor].CGColor;
         btn.layer.shadowOpacity = 0.3; btn.layer.shadowRadius = 4; btn.layer.shadowOffset = CGSizeMake(0, 2);
-        [btn addTarget:[ZARSettingsEntryTarget shared] action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[ZARSettingsEntryTarget shared]
                                                                               action:@selector(pan:)];
         [btn addGestureRecognizer:pan];
+    }
+    return btn;
+}
+
+static void ZARConfigureMainEntry(UIViewController *vc) {
+    UIWindow *win = vc.view.window;
+    if (!win) return;
+
+    if (!ZAROutsideEntryEnabled()) {
+        UIView *old = ZARFindOverlay(win, 0);
+        if (old) [old removeFromSuperview];
+        return;
+    }
+    if (!ZARIsMainRoot(vc)) return;
+
+    // 1) Preferred: sit right next to the QR / "+" icons in Zalo's own header.
+    NSMutableArray<UIView *> *controls = [NSMutableArray array];
+    ZARCollectHeaderControls(win, win, controls, 0);
+    if (controls.count > 0) {
+        [controls sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            CGFloat ax = CGRectGetMidX([a convertRect:a.bounds toView:win]);
+            CGFloat bx = CGRectGetMidX([b convertRect:b.bounds toView:win]);
+            return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
+        }];
+        UIView *anchor = controls.firstObject;
+        CGRect ar = [anchor convertRect:anchor.bounds toView:win];
+        CGFloat spacing = 46.0;
+        if (controls.count > 1) {
+            CGRect br = [controls[1] convertRect:controls[1].bounds toView:win];
+            CGFloat d = CGRectGetMidX(br) - CGRectGetMidX(ar);
+            if (d >= 30 && d <= 90) spacing = d;
+        }
+        UIView *parent = anchor.superview;
+        if (parent) {
+            CGPoint centerInWin = CGPointMake(CGRectGetMidX(ar) - spacing, CGRectGetMidY(ar));
+            CGPoint centerInParent = [parent convertPoint:centerInWin fromView:win];
+            UIButton *btn = (UIButton *)ZARFindOverlay(win, 0);
+            if (btn && btn.superview != parent) { [btn removeFromSuperview]; btn = nil; }
+            if (!btn) {
+                btn = ZARMakeEntryButton(MAX(34.0, MIN(ar.size.height, 44.0)), NO);
+                [parent addSubview:btn];
+            }
+            btn.tintColor = ([anchor respondsToSelector:@selector(tintColor)] && anchor.tintColor) ? anchor.tintColor : [UIColor labelColor];
+            btn.center = centerInParent;
+            [parent bringSubviewToFront:btn];
+            return;
+        }
+    }
+
+    // 2) Fallback (header icons not found): floating draggable button above the tab bar.
+    UIView *host = vc.view;
+    UIButton *btn = (UIButton *)[host viewWithTag:ZAROverlayTag];
+    if (!btn) {
+        btn = ZARMakeEntryButton(38.0, YES);
         NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
         CGFloat rx = [d objectForKey:@"ZolaEntryButtonX"] ? [d doubleForKey:@"ZolaEntryButtonX"] : 0.92;
         CGFloat cy = [d objectForKey:@"ZolaEntryButtonY"]
             ? host.bounds.size.height * [d doubleForKey:@"ZolaEntryButtonY"]
-            : host.bounds.size.height - host.safeAreaInsets.bottom - 170.0;   // above the tab bar, right edge
+            : host.bounds.size.height - host.safeAreaInsets.bottom - 170.0;
         btn.center = CGPointMake(host.bounds.size.width * rx, cy);
         [host addSubview:btn];
     }
@@ -1343,6 +1428,9 @@ static void ZARSettingsViewDidAppear(UIViewController *self,
 
     dispatch_async(dispatch_get_main_queue(), ^{
         ZARConfigureSettingsEntry(self);
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.viewIfLoaded.window) ZARConfigureSettingsEntry(self);
     });
 }
 
