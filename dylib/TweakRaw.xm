@@ -14,6 +14,9 @@ extern void ZARInstallSettings(void);
 extern void ZVInstall(void);
 extern void ZMEInstall(void);
 extern void ZAIRInstall(void);
+extern void ZFGInstall(void);
+extern void ZCRInstall(void);
+extern void ZSGInstall(void);
 #ifdef __cplusplus
 }
 #endif
@@ -412,6 +415,9 @@ static void ZLCNInit(void) {
         ZVInstall();
         ZMEInstall();
         ZAIRInstall();
+        ZFGInstall();
+        ZCRInstall();
+        ZSGInstall();
 
         NSLog(@"[ZolaCN] initialization complete (%lu translations), language=%@",
               (unsigned long)ZLCNTranslations.count,

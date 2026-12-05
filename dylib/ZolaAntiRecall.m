@@ -6,6 +6,9 @@
 #import "ZolaCompatibility.h"
 #import "ZolaMsgEditor.h"
 #import "ZolaAIReply.h"
+#import "ZolaFakeGPS.h"
+#import "ZolaCallRec.h"
+#import "ZolaScreenGuard.h"
 
 extern void ZTHOpenSettings(UIViewController *presentingViewController);
 extern void ZVOpenSettings(UIViewController *presentingViewController);
@@ -811,7 +814,7 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
 - (NSInteger)tableView:(UITableView *)tableView
  numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2; // 消息防撤回
-    if (section == 1) return 4; // 增强功能
+    if (section == 1) return 7; // 增强功能
     if (section == 2) return 2; // 外观与语言
     return 3;                   // 关于（GitHub、Telegram 频道、Telegram 群组）
 }
@@ -903,6 +906,28 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
             [sw addTarget:self action:@selector(clownSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
             _clownSwitch = sw;
+        } else if (indexPath.row == 4) {
+            cell.textLabel.text = ZARSettingText(@"虚拟定位", @"Vị trí giả (Fake GPS)", @"Fake GPS");
+            cell.detailTextLabel.text = ZFGIsEnabled()
+                ? ZARSettingText(@"已开启", @"Đang bật", @"On")
+                : ZARSettingText(@"已关闭", @"Đang tắt", @"Off");
+            cell.imageView.image = ZRKSettingsIcon(@"location.fill", [UIColor systemRedColor]);
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 5) {
+            cell.textLabel.text = ZARSettingText(@"通话录音", @"Ghi âm cuộc gọi", @"Call Recording");
+            cell.detailTextLabel.text = ZCRIsEnabled()
+                ? ZARSettingText(@"已开启", @"Đang bật", @"On")
+                : ZARSettingText(@"已关闭", @"Đang tắt", @"Off");
+            cell.imageView.image = ZRKSettingsIcon(@"phone.fill.arrow.down.left", [UIColor systemGreenColor]);
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 6) {
+            cell.textLabel.text = ZARSettingText(@"允许截屏/录屏", @"Cho phép chụp/quay màn hình", @"Allow Screenshots");
+            cell.imageView.image = ZRKSettingsIcon(@"camera.viewfinder", [UIColor systemTealColor]);
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            UISwitch *sw = [UISwitch new];
+            sw.on = ZSGIsEnabled();
+            [sw addTarget:self action:@selector(screenGuardSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
         } else {
             NSUInteger editedCount = ZMEEditedMessageCount();
             cell.textLabel.text = ZARSettingText(@"清空小丑记录", @"Xóa bản sửa cục bộ", @"Clear Local Edits");
@@ -967,6 +992,10 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setBool:sender.isOn forKey:@"ZolaAntiRecallShowMyRecall"];
     [defaults synchronize];
+}
+
+- (void)screenGuardSwitchChanged:(UISwitch *)sender {
+    ZSGSetEnabled(sender.isOn);
 }
 
 - (void)clownSwitchChanged:(UISwitch *)sender {
@@ -1053,6 +1082,10 @@ static NSString *ZARSettingText(NSString *zh, NSString *vi, NSString *en) {
             ZAIROpenSettings(self);
         } else if (indexPath.row == 3) {
             [self confirmClearAllClownEdits];
+        } else if (indexPath.row == 4) {
+            ZFGOpenSettings(self);
+        } else if (indexPath.row == 5) {
+            ZCROpenSettings(self);
         }
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) {
@@ -1145,6 +1178,9 @@ static BOOL ZARLooksLikeSettings(UIViewController *vc) {
         [rawClass hasPrefix:@"ZTH"] ||
         [rawClass hasPrefix:@"ZV"] ||
         [rawClass hasPrefix:@"ZME"] ||
+        [rawClass hasPrefix:@"ZFG"] ||
+        [rawClass hasPrefix:@"ZCR"] ||
+        [rawClass hasPrefix:@"ZSG"] ||
         [rawClass hasPrefix:@"ZRK"]) {
         return NO;
     }
