@@ -947,7 +947,7 @@ static BOOL ZAROutsideEntryEnabled(void) {
             cell.textLabel.text = ZARSettingText(@"主题 & 界面", @"Chủ đề & giao diện", @"Themes & Interface");
             cell.imageView.image = ZRKSettingsIcon(@"paintbrush.fill", [UIColor systemPinkColor]);
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else {
+        } else if (indexPath.row == 1) {
             cell.textLabel.text = ZARSettingText(@"界面语言", @"Ngôn ngữ giao diện", @"Interface Language");
             cell.detailTextLabel.text = ZARSettingText(@"中文", @"Tiếng Việt", @"English");
             cell.imageView.image = ZRKSettingsIcon(@"globe", [UIColor systemTealColor]);
