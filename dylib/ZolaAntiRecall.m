@@ -1300,6 +1300,18 @@ static UIView *ZARFindOverlay(UIView *v, int depth) {
     return nil;
 }
 
+static void ZARRemoveWindowGear(UIWindow *win) {
+    for (UIView *v in [win.subviews copy]) {
+        if (v.tag == ZAROverlayTag) [v removeFromSuperview];
+    }
+}
+
+// A screen that is pushed/presented on its own (not an embedded child page of a tab).
+static BOOL ZARIsTopLevelScreen(UIViewController *vc) {
+    UIViewController *parent = vc.parentViewController;
+    return parent == nil || [parent isKindOfClass:[UINavigationController class]];
+}
+
 static UIButton *ZARMakeEntryButton(CGFloat size, BOOL floating) {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
     btn.tag = ZAROverlayTag;
@@ -1331,7 +1343,10 @@ static void ZARConfigureMainEntry(UIViewController *vc) {
         if (old) [old removeFromSuperview];
         return;
     }
-    if (!ZARIsMainRoot(vc)) return;
+    if (!ZARIsMainRoot(vc)) {
+        if (ZARIsTopLevelScreen(vc)) ZARRemoveWindowGear(win);
+        return;
+    }
 
     // 1) Preferred: sit right next to the QR / "+" icons in Zalo's own header.
     NSMutableArray<UIView *> *controls = [NSMutableArray array];
@@ -1350,22 +1365,22 @@ static void ZARConfigureMainEntry(UIViewController *vc) {
             CGFloat d = CGRectGetMidX(br) - CGRectGetMidX(ar);
             if (d >= 30 && d <= 90) spacing = d;
         }
-        UIView *parent = anchor.superview;
-        if (parent) {
-            CGPoint centerInWin = CGPointMake(CGRectGetMidX(ar) - spacing, CGRectGetMidY(ar));
-            CGPoint centerInParent = [parent convertPoint:centerInWin fromView:win];
-            UIButton *btn = (UIButton *)ZARFindOverlay(win, 0);
-            if (btn && btn.superview != parent) { [btn removeFromSuperview]; btn = nil; }
-            if (!btn) {
-                btn = ZARMakeEntryButton(MAX(34.0, MIN(ar.size.height, 44.0)), NO);
-                [parent addSubview:btn];
-            }
-            btn.tintColor = ([anchor respondsToSelector:@selector(tintColor)] && anchor.tintColor) ? anchor.tintColor : [UIColor labelColor];
-            btn.center = centerInParent;
-            [parent bringSubviewToFront:btn];
-            return;
+        // Added to the window itself so it is always above Zalo's search field and receives its own taps.
+        UIButton *btn = nil;
+        for (UIView *v in win.subviews) if (v.tag == ZAROverlayTag) { btn = (UIButton *)v; break; }
+        UIView *stale = ZARFindOverlay(win, 0);
+        if (stale && stale != btn) [stale removeFromSuperview];
+        if (!btn) {
+            btn = ZARMakeEntryButton(MAX(34.0, MIN(ar.size.height, 44.0)), NO);
+            [win addSubview:btn];
         }
+        btn.tintColor = ([anchor respondsToSelector:@selector(tintColor)] && anchor.tintColor) ? anchor.tintColor : [UIColor labelColor];
+        btn.center = CGPointMake(CGRectGetMidX(ar) - spacing, CGRectGetMidY(ar));
+        [win bringSubviewToFront:btn];
+        return;
     }
+
+    ZARRemoveWindowGear(win);   // no header icons on this tab: use the floating button instead
 
     // 2) Fallback (header icons not found): floating draggable button above the tab bar.
     UIView *host = vc.view;
@@ -1388,6 +1403,7 @@ static void ZARConfigureSettingsEntry(UIViewController *vc) {
         ZARConfigureMainEntry(vc);
         return;
     }
+    if (vc.view.window && ZARIsTopLevelScreen(vc)) ZARRemoveWindowGear(vc.view.window);
 
     NSMutableArray<UIBarButtonItem *> *items =
         [NSMutableArray arrayWithArray:
